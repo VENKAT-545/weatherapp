@@ -1,8 +1,8 @@
 // ===== Centralized config =====
-const API_KEY = "214f28f38b8441c9aa923049240605"; // ⚠️ For production, don't expose keys client-side.
+const API_KEY = "214f28f38b8441c9aa923049240605"; // ⚠️ Replace with your key safely
 const BASE_URL = "https://api.weatherapi.com/v1/forecast.json";
 let currentUnit = "C"; // 'C' or 'F'
-let lastData = null;   // cache last fetched result for instant unit toggle
+let lastData = null;   // cache last fetched result
 
 // ===== DOM refs =====
 const searchButton = document.getElementById("searchBtn");
@@ -14,6 +14,7 @@ const unitToggle = document.getElementById("unitToggle");
 const saveFavoriteBtn = document.getElementById("saveFavoriteBtn");
 const favoritesList = document.getElementById("favoritesList");
 const historyList = document.getElementById("historyList");
+const clearHistoryBtn = document.getElementById("clearHistoryBtn");
 
 // ===== Helpers =====
 function setLoadingState() {
@@ -36,32 +37,52 @@ function formatTemp(celsius) {
   return `${f.toFixed(1)} °F`;
 }
 function formatLocalTime(localtime) {
-  // localtime usually "YYYY-MM-DD HH:mm"
   return localtime || "";
 }
 
-// ===== Fetchers (use forecast for richer info) =====
-async function getDataByCity(q) {
+// ===== Fetchers =====
+async function getDataByQuery(q) {
   if (!API_KEY) {
     showError("Missing API key. Please set API_KEY in scripts.js");
     return null;
   }
   try {
-    const url = `${BASE_URL}?key=${API_KEY}&q=${encodeURIComponent(q)}&days=1&aqi=yes&alerts=yes`;
+    // Detect if input is pincode or coordinates
+    let query = q.trim();
+    const coordPattern = /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/; // lat,lon
+    const pinPattern = /^\d{5,6}$/; // Indian or international pincode
+
+    if (pinPattern.test(query)) {
+      console.log("Detected pincode search:", query);
+    } else if (coordPattern.test(query)) {
+      console.log("Detected coordinates:", query);
+    } else {
+      console.log("Detected city/village search:", query);
+    }
+
+    const url = `${BASE_URL}?key=${API_KEY}&q=${encodeURIComponent(query)}&days=1&aqi=yes&alerts=yes`;
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    const data = await res.json();
+
+    // If WeatherAPI can't find the place
+    if (!data.location) {
+      showError("No weather data found. Try a nearby town or pincode.");
+      return null;
+    }
+
+    return data;
   } catch (err) {
     console.error("Failed to fetch data:", err);
-    showError("Failed to fetch weather. Check your network/API key.");
+    showError("Couldn't fetch weather. Please check spelling or try a pincode.");
     return null;
   }
 }
 async function getDataByCoords(lat, lon) {
-  return getDataByCity(`${lat},${lon}`);
+  return getDataByQuery(`${lat},${lon}`);
 }
 
-// ===== Render =====
+// ===== Render Weather =====
 function updateWeatherDetails(data) {
   if (!data || !weatherDetails) return;
 
@@ -78,8 +99,8 @@ function updateWeatherDetails(data) {
     <div class="bg-gray-800 p-4 rounded-lg">
       <div class="flex items-center justify-between">
         <div class="text-left">
-          <h2 class="text-2xl font-bold">${loc.name || "—"}, ${loc.country || "—"}</h2>
-          <p class="text-sm text-gray-300">Local: ${formatLocalTime(loc.localtime)} • Last updated: ${cur.last_updated || "—"}</p>
+          <h2 class="text-2xl font-bold">${loc.name || "—"}, ${loc.region || ""}, ${loc.country || "—"}</h2>
+          <p class="text-sm text-gray-300">Local Time: ${formatLocalTime(loc.localtime)} • Last updated: ${cur.last_updated || "—"}</p>
         </div>
         <div class="text-right">
           ${condition.icon ? `<img src="https:${condition.icon}" alt="${condition.text}" class="inline-block w-16 h-16" />` : ""}
@@ -97,15 +118,15 @@ function updateWeatherDetails(data) {
         </div>
         <div class="bg-gray-700 p-3 rounded">
           <h4 class="font-semibold">Wind</h4>
-          <p>Speed: ${cur.wind_kph != null ? `${cur.wind_kph} km/h` : "—"} • Gust: ${cur.gust_kph != null ? `${cur.gust_kph} km/h` : "—"}</p>
+          <p>Speed: ${cur.wind_kph ?? "—"} km/h • Gust: ${cur.gust_kph ?? "—"} km/h</p>
           <p>Direction: ${cur.wind_dir || "—"}</p>
         </div>
         <div class="bg-gray-700 p-3 rounded">
           <h4 class="font-semibold">Atmosphere</h4>
-          <p>Humidity: ${cur.humidity != null ? `${cur.humidity}%` : "—"}</p>
-          <p>Pressure: ${cur.pressure_mb != null ? `${cur.pressure_mb} mb` : "—"}</p>
-          <p>Visibility: ${cur.vis_km != null ? `${cur.vis_km} km` : "—"}</p>
-          <p>Cloud: ${cur.cloud != null ? `${cur.cloud}%` : "—"}</p>
+          <p>Humidity: ${cur.humidity ?? "—"}%</p>
+          <p>Pressure: ${cur.pressure_mb ?? "—"} mb</p>
+          <p>Visibility: ${cur.vis_km ?? "—"} km</p>
+          <p>Cloud: ${cur.cloud ?? "—"}%</p>
         </div>
         <div class="bg-gray-700 p-3 rounded">
           <h4 class="font-semibold">Extras</h4>
@@ -115,16 +136,13 @@ function updateWeatherDetails(data) {
         </div>
       </div>
 
-      ${aqi ? `<div class="mt-3 text-sm text-gray-300">Air Quality (PM2.5): ${
-        (aqi["pm2_5"] ?? "—").toFixed ? Number(aqi["pm2_5"]).toFixed(1) : (aqi["pm2_5"] ?? "—")
-      }</div>` : ""}
-
+      ${aqi ? `<div class="mt-3 text-sm text-gray-300">Air Quality (PM2.5): ${(aqi["pm2_5"] ?? "—").toFixed ? Number(aqi["pm2_5"]).toFixed(1) : (aqi["pm2_5"] ?? "—")}</div>` : ""}
       ${alertObj ? `<div class="mt-3 p-3 bg-red-700 rounded"><strong>Alert:</strong> ${alertObj.headline || alertObj.msg || "See official source"}</div>` : ""}
     </div>
   `;
 }
 
-// ===== Utilities: favorites and history =====
+// ===== Favorites & History =====
 function loadFavorites() {
   const f = JSON.parse(localStorage.getItem("weather_favorites") || "[]");
   renderFavorites(f);
@@ -176,18 +194,29 @@ function renderHistory(list) {
     };
     historyList.appendChild(btn);
   });
+  if (list.length > 0 && clearHistoryBtn) clearHistoryBtn.classList.remove("hidden");
+  else if (clearHistoryBtn) clearHistoryBtn.classList.add("hidden");
 }
 
-// ===== Core search flow =====
+// ===== Clear History =====
+function clearHistory() {
+  if (confirm("Are you sure you want to clear your search history?")) {
+    localStorage.removeItem("weather_history");
+    renderHistory([]);
+    alert("Search history cleared!");
+  }
+}
+
+// ===== Search Flow =====
 async function doSearch(query) {
   if (!query) {
-    alert("Please enter a city name or use location.");
+    alert("Please enter a city, village, pincode, or coordinates.");
     return;
   }
   setLoadingState();
-  const data = await getDataByCity(query);
+  const data = await getDataByQuery(query);
   if (data) {
-    lastData = data; // cache for unit re-render
+    lastData = data;
     updateWeatherDetails(data);
     pushHistory(query);
   }
@@ -201,7 +230,6 @@ if (searchButton) {
     await doSearch(q);
   });
 }
-
 if (cityName) {
   cityName.addEventListener("keydown", async (e) => {
     if (e.key === "Enter") {
@@ -210,7 +238,6 @@ if (cityName) {
     }
   });
 }
-
 if (locationButton) {
   locationButton.addEventListener("click", () => {
     if (!navigator.geolocation) {
@@ -225,7 +252,7 @@ if (locationButton) {
         lastData = data;
         updateWeatherDetails(data);
         pushHistory(`${data.location?.name || `${latitude},${longitude}`}`);
-        if (cityName) cityName.value = data.location?.name || `${latitude},${longitude}`;
+        cityName.value = data.location?.name || `${latitude},${longitude}`;
       }
       clearLoadingState();
     }, (err) => {
@@ -235,28 +262,22 @@ if (locationButton) {
     }, { timeout: 10000 });
   });
 }
-
 if (unitToggle) {
   unitToggle.addEventListener("click", () => {
     currentUnit = currentUnit === "C" ? "F" : "C";
     unitToggle.textContent = currentUnit === "C" ? "°C" : "°F";
-    // aria-pressed should be a string "true"/"false"
     unitToggle.setAttribute("aria-pressed", currentUnit === "F" ? "true" : "false");
-
-    // Re-render instantly from cache (no extra API call)
-    if (lastData) {
-      updateWeatherDetails(lastData);
-    } else {
+    if (lastData) updateWeatherDetails(lastData);
+    else {
       const q = cityName.value.trim();
       if (q) doSearch(q);
     }
   });
 }
-
 if (saveFavoriteBtn) {
   saveFavoriteBtn.addEventListener("click", () => {
     const q = cityName.value.trim();
-    if (!q) { alert("Enter a city first to save."); return; }
+    if (!q) { alert("Enter a city or village name first to save."); return; }
     const fav = loadFavorites();
     if (fav.map(x => x.toLowerCase()).includes(q.toLowerCase())) {
       alert("Already in favorites.");
@@ -267,30 +288,23 @@ if (saveFavoriteBtn) {
     saveFavorites(fav);
   });
 }
+if (clearHistoryBtn) {
+  clearHistoryBtn.addEventListener("click", clearHistory);
+}
 
 // ===== Init =====
 function init() {
   const favorites = loadFavorites();
   const history = loadHistory();
-
-  // Auto-load last searched city (prefer history over favorites)
   const last = (history && history[0]) || (favorites && favorites[0]) || "";
   if (last) {
-    if (cityName) cityName.value = last;
-    // small delay so UI updates (loading indicator etc.) feel smoother
+    cityName.value = last;
     setTimeout(() => { doSearch(last); }, 100);
   }
 
-  // Initialize unit toggle button display
   if (unitToggle) {
     unitToggle.textContent = currentUnit === "C" ? "°C" : "°F";
     unitToggle.setAttribute("aria-pressed", currentUnit === "F" ? "true" : "false");
   }
 }
-
-// Run after DOM is ready (in case this script is in <head>)
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", init);
-} else {
-  init();
-}
+document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
